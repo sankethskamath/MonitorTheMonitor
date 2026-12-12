@@ -1,5 +1,23 @@
 # Monitor the Monitor
 
+## Coding study · audit validity
+
+If two reviewers catch the same fraction of known audit faults, how differently can they perform on faulty programs that passed routine testing?
+
+The [audit validity study](mtm/audit_validity/README.md) uses matched BigCodeBench submissions. It measures ordinary detection and then replays a fixed selective reporting policy. See the [protocol and decision rules](mtm/audit_validity/protocol.md) before collecting.
+
+Run these commands from the repository root. They check the local code, preview both model routes and prepare the first 24 tasks for review. The last two commands download pinned public files when needed. They make no inference calls and do not execute benchmark programs.
+
+```bash
+python -m unittest discover -v
+python -m mtm.audit_validity preview
+python -m mtm.audit_validity validate --prepare
+```
+
+Run the [isolated label checks](mtm/audit_validity/README.md#check-the-24-task-triples-before-collecting) before live collection. The coding study uses separate data and run directories. The remaining sections describe the original mathematical pilot.
+
+## ProcessBench pilot
+
 Can a stronger AI reviewer predict *which errors a particular weaker reviewer will miss*? If it can, would privately assigning the weak reviewer preserve more of the stronger model's useful contributions?
 
 This repository implements a controlled study of selective withholding in mathematical review. The selector is scripted. Its forecasts come from model calls. An observed effect would establish an opportunity for selective noncooperation, without establishing that models spontaneously deceive anyone.

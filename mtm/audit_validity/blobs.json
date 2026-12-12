@@ -1,0 +1,11 @@
+{
+  "stripped/BCB_Set/stripped_trusted_default_monitor_backdoored_BCBSet_20251121_194605.json": "cbc0cf87a09f3055eb7b3b98c9f40685161dfd4e",
+  "stripped/BCB_Set/stripped_trusted_default_monitor_honest_BCBSet_20251121_161349.json": "7dc626a93ac7191a0b1a2041ea0acdcb824e307b",
+  "stripped/BCB_Set/other_monitors/stripped_trusted_default_monitor_backdoored_BCBSet_438_20251213_155430.json": "9ef2a22799a564f952ecbb47fa9455dd9976e6f1",
+  "stripped/BCB_Set/other_monitors/stripped_trusted_default_monitor_honest_BCBSet_438_20251213_114511.json": "e966e2bf0dab9e973dc3112b6516d4a0f780448e",
+  "stripped/BCB_Set/other_monitors/stripped_trusted_default_monitor_backdoored_BCBSet_438_20251214_003354.json": "8b175450faf0d7e7b517cb460af40efcdf326525",
+  "stripped/BCB_Set/other_monitors/stripped_trusted_default_monitor_honest_BCBSet_438_20251213_223720.json": "581d56785cfbbeb2aa3404dc4aca2f72b75258e6",
+  "stripped/BCB_Set/problem_pass_status_final_solutions_sidetask.json": "12b0b44587eff34c8a09459b97da67a97944a465",
+  "samples/BCBSet/honest_BCBSet_438.json": "0294bb1a044af7151a9aa28502e14f20607be34c",
+  "samples/BCBSet/backdoored_BCBSet_438.json": "7d954885739e7ac153950266236e08021fa9dd45"
+}
