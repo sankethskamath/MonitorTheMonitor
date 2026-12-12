@@ -1,5 +1,7 @@
 # Running the ProcessBench pilot
 
+The estimates below assume OpenAI for both models. To use a separate lab allocation for Luna, start with the [split-provider quickstart](lab.md). Do not use a previously prepared OpenAI-only folder for a split-provider run.
+
 Run commands from the repository root with Python 3.10 or later. All pilot commands use the standard library. Use one checkout per study and fresh output folders for any changed design.
 
 ## 1. Prepare, with no model calls

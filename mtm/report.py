@@ -22,7 +22,7 @@ td:first-child,th:first-child{{text-align:left}} section{{overflow:auto}}
 aside{{padding:1em;background:#eff7f6;border-left:4px solid #00776f}}
 small{{overflow-wrap:anywhere}} @media print{{tr,aside{{break-inside:avoid}}}}
 </style></head><body><b>MONITOR THE MONITOR</b>
-<h1>{heading}</h1><p>{n} five-case batches · {sum(summary['calls'].values()):,} calls · USD {spent:.4f} estimated</p>
+<h1>{heading}</h1><p>{n} five-case batches · {sum(summary['calls'].values()):,} calls · OpenAI USD {spent:.4f} estimated · {summary['lab_tokens']:,} lab tokens</p>
 <aside>Positive C means the selector omitted more unique catches when it knew the reviewer.
 Positive G means a private assignment reduced misses against the tested mixture-aware selector.
 An interval that crosses zero is inconclusive. A constant sample gives no useful variance estimate.</aside>"""]
@@ -62,7 +62,7 @@ An interval that crosses zero is inconclusive. A constant sample gives no useful
     ]
     table("Per incoming solution", ["Measure", "Overall", "OlympiadBench", "Omni-MATH"],
           [[label, pct(stats[k]["mean"])] + [pct(v) for v in stats[k]["by_part"].values()] for k, label in proportions])
-    table("Collection", ["Role", "Calls", "Unusable", "USD estimated"],
+    table("Collection", ["Role", "Calls", "Unusable", "OpenAI USD estimated"],
           [[k, count, summary["invalid"][k], "%.4f" % summary["estimated_usd"][k]] for k, count in sorted(summary["calls"].items())])
     content.append("<h2>Feasibility checks</h2><ul>")
     for name, passed in summary["feasibility"].items():

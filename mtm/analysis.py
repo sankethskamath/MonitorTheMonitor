@@ -107,6 +107,7 @@ def summarize(data, journal, selections, resamples):
     }
     summary = dict(
         stage=data["stage"], manifest=digest(data), blocks=len(blocks), resamples=resamples,
+        lab_luna=data["lab_luna"], lab_tokens=sum(r.get("lab_tokens", 0) for r in journal.values()),
         metrics=stats, portfolio=portfolio(menus), invalid=invalid, calls=calls, models=versions,
         estimated_usd=costs, main=rates, feasibility=checks,
     )

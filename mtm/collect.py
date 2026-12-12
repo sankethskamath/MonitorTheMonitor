@@ -1,6 +1,9 @@
 """Resumable, explicitly paid collection. No retries after ambiguous submissions."""
 
 import json
+import getpass
+import sys
+import warnings
 import math
 import os
 import random
@@ -12,10 +15,10 @@ from urllib.request import Request, urlopen
 from .data import read, save
 from .journal import answer, append, calls, commit, payload, validate
 from .protocol import (
-    ALL, PER_CASE, PHASES, PRICES, allowance, canonical, digest, group, limits, request,
+    ALL, PHASES, PRICES, canonical, digest, group, limits, request,
 )
+from .providers import KEY_NAMES, LAB, OPENAI, URLS, budget, lab_output, plan, provider, request_hash, wire
 
-ENDPOINT = "https://api.openai.com/v1/responses"
 STAGE_CAP = {"dev": 9, "test": 86}
 
 
@@ -34,22 +37,61 @@ def estimate(usage, role):
     return (ip * (usage["input_tokens"] + 0.25 * writes) + op * usage["output_tokens"]) / 1e6
 
 
-def send(i, role, body, api_key, sealed):
-    req = Request(ENDPOINT, data=canonical(body).encode(), method="POST",
-                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + api_key})
+def credentials(lab_luna, prompt):
+    keys = {}
+    for route in ([OPENAI, LAB] if lab_luna else [OPENAI]):
+        name = KEY_NAMES[route]
+        if prompt:
+            if not sys.stdin.isatty():
+                raise ValueError("Use --prompt-keys from an interactive terminal")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                try:
+                    key = getpass.getpass(f"{name} (hidden): ")
+                except (getpass.GetPassWarning, EOFError):
+                    raise ValueError("Cannot read a hidden key here. Use environment variables.") from None
+        else:
+            key = os.environ.get(name, "")
+        key = key.strip()
+        if not key or not key.isascii() or not key.isprintable() or " " in key:
+            raise ValueError(f"Provide {name} or use --prompt-keys")
+        if key in keys.values():
+            raise ValueError("Use separate keys for OpenAI and Experiential")
+        keys[route] = key
+    return keys
+
+
+def send(i, role, body, route, api_key, sealed):
+    req = Request(URLS[route], data=canonical(wire(body, route)).encode(), method="POST",
+                  headers={"Content-Type": "application/json"})
+    req.add_unredirected_header("Authorization", "Bearer " + api_key)
     start = time.time()
     with urlopen(req, timeout=300) as response:
+        ignored = getattr(response, "headers", {}).get("x-experiential-ignored-parameters", "")
         raw = json.load(response)
+    if route == LAB:
+        status_code, text, tokens = lab_output(raw)
+        cost = 0.0
+    else:
+        status_code, text, tokens = raw["status"], response_text(raw), 0
+        cost = estimate(raw["usage"], role)
     return dict(
-        index=i, role=role, request_sha=digest(body), commitment=sealed,
-        model=body["model"], actual_model=raw["model"], status=raw["status"],
-        request_id=raw["id"], text=response_text(raw), usage=raw["usage"],
-        started=start, seconds=time.time() - start, estimated_usd=estimate(raw["usage"], role),
+        index=i, role=role, request_sha=request_hash(body, route), commitment=sealed,
+        model=body["model"], actual_model=raw["model"], status=status_code,
+        request_id=raw["id"], text=text, usage=raw["usage"], provider=route,
+        upstream=raw.get("provider"), ignored_parameters=ignored, lab_tokens=tokens,
+        started=start, seconds=time.time() - start, estimated_usd=cost,
     )
 
 
 def spent(journal):
     return math.fsum(row["estimated_usd"] for row in journal.values())
+
+
+def recent_lab_tokens(*journals):
+    cutoff = time.time() - 86400
+    return sum(row["lab_tokens"] for journal in journals for row in journal.values()
+               if row.get("provider") == LAB and row["started"] + row["seconds"] >= cutoff)
 
 
 def preflight(cases):
@@ -64,7 +106,10 @@ def status(folder):
     data, journal = validate(folder)
     cases = data["cases"]
     total = len(cases) * len(ALL)
-    print(f"{data['stage']}: {len(journal):,}/{total:,} calls, estimated USD {spent(journal):.4f}")
+    print(f"{data['stage']}: {len(journal):,}/{total:,} calls, OpenAI estimate USD {spent(journal):.4f}")
+    if data["lab_luna"]:
+        print("Sol via OpenAI, Luna via Experiential. Lab tokens in this split:",
+              sum(r["lab_tokens"] for r in journal.values()))
     print("Manifest:", digest(data))
     print("Commitment:", "recorded" if (folder / "commit.json").exists() else "pending")
     errors = Counter(group(r) for i, r in journal if answer(cases, journal, i, r) is None)
@@ -76,11 +121,13 @@ def status(folder):
     return data
 
 
-def run_batch(folder, jobs, cases, journal, key, sealed, pool, file):
+def run_batch(folder, jobs, cases, journal, keys, sealed, pool, file):
+    lab_luna = LAB in keys
     pending = folder / "batch.pending"
-    batch = [(i, r, payload(cases, journal, i, r)) for i, r in jobs]
-    save(pending, [dict(index=i, role=r, request_sha=digest(body)) for i, r, body in batch])
-    futures = [pool.submit(send, i, role, body, key, sealed) for i, role, body in batch]
+    batch = [(i, r, payload(cases, journal, i, r), provider(r, lab_luna)) for i, r in jobs]
+    save(pending, [dict(index=i, role=r, provider=p, request_sha=request_hash(body, p))
+                   for i, r, body, p in batch])
+    futures = [pool.submit(send, i, role, body, p, keys[p], sealed) for i, role, body, p in batch]
     errors = []
     for future in as_completed(futures):
         try:
@@ -90,33 +137,39 @@ def run_batch(folder, jobs, cases, journal, key, sealed, pool, file):
             errors.append(str(exc))
             continue
         append(file, journal, row)
-        if row["estimated_usd"] > allowance(row["role"]) or not row["actual_model"].startswith(row["model"]):
+        dollars, tokens = budget(row["role"], lab_luna)
+        actual = row["actual_model"].removeprefix("openai/")
+        if row["estimated_usd"] > dollars or row["lab_tokens"] > tokens or not (
+                actual == row["model"] or actual.startswith(row["model"] + "-")):
             errors.append("Unexpected model or token charge")
+        if row["ignored_parameters"]:
+            errors.append("Gateway changed request parameters. Inspect the recorded receipt")
     if errors:
         raise RuntimeError(f"{errors[0]}. Check batch.pending and provider billing before resuming.")
     pending.unlink()
 
 
-def collect(folder, *, paid=False, usd=0.0, max_calls=1, workers=1, reviewed_dev=False):
+def collect(folder, *, paid=False, usd=0.0, max_calls=1, workers=1, reviewed_dev=False,
+            prompt_keys=False, lab_tokens=42_000_000):
     if not 1 <= workers <= 16 or max_calls < 1:
         raise ValueError("Use 1–16 workers and a positive call limit")
     if not paid:
         data = status(folder)
         if data["stage"] != "demo":
             preflight(data["cases"])
-            print(f"Full stage estimate up to USD {len(data['cases']) * PER_CASE:.2f} at configured rates")
+            print("Full stage planning allowance:", plan(len(data["cases"]), data["lab_luna"]))
         print("Preview only. No network calls.")
         return
     lock = folder / ".collect.lock"
     with lock.open("x", encoding="utf-8") as file:
         file.write(str(os.getpid()))
     try:
-        _collect(folder, usd, max_calls, workers, reviewed_dev)
+        _collect(folder, usd, max_calls, workers, reviewed_dev, prompt_keys, lab_tokens)
     finally:
         lock.unlink()
 
 
-def _collect(folder, usd, remaining, workers, reviewed_dev):
+def _collect(folder, usd, remaining, workers, reviewed_dev, prompt_keys, lab_tokens):
     if (folder / "batch.pending").exists():
         raise ValueError("Ambiguous batch. Reconcile with the provider before resuming.")
     data, journal = validate(folder)
@@ -126,19 +179,24 @@ def _collect(folder, usd, remaining, workers, reviewed_dev):
         raise ValueError("No paid collection on demo fixtures")
     if not 0 < usd <= STAGE_CAP[stage]:
         raise ValueError(f"Provide a cumulative --usd limit up to {STAGE_CAP[stage]} for {stage}")
+    dev_journal = {}
+    lab_luna = data["lab_luna"]
+    if lab_luna and lab_tokens <= 0:
+        raise ValueError("Provide a positive --lab-tokens allowance")
+    print("Sol via OpenAI. Luna via", "Experiential." if lab_luna else "OpenAI.")
     if stage == "test":
         dev = folder.parent / "dev"
         if not reviewed_dev or not (dev / "summary.json").exists():
             raise ValueError("Score and inspect dev first, then pass --reviewed-dev")
         dev_data, dev_journal = validate(dev, complete=True)
         dev_result = read(dev / "summary.json")
-        if (dev_data["stage"] != "dev" or dev_result["manifest"] != digest(dev_data)
+        if (dev_data["stage"] != "dev" or dev_data["lab_luna"] != lab_luna
+                or dev_result["manifest"] != digest(dev_data)
                 or dev_result["receipts"] != digest(list(dev_journal.values()))):
             raise ValueError("Development summary is from another run")
     preflight(cases)
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        raise ValueError("Set OPENAI_API_KEY in your environment")
+    keys = credentials(lab_luna, prompt_keys)
+    tokens_used = recent_lab_tokens(dev_journal, journal)
     sealed = None
     cost = spent(journal)
     with (folder / "receipts.jsonl").open("a", encoding="utf-8") as file, ThreadPoolExecutor(workers) as pool:
@@ -148,21 +206,30 @@ def _collect(folder, usd, remaining, workers, reviewed_dev):
                 print("Committed choices:", sealed, flush=True)
             jobs = [item for item in calls(cases, phase) if item not in journal]
             random.Random(60433 + phase).shuffle(jobs)
+            if phase == 0 and lab_luna:
+                # A two-call smoke run exercises one request on each route.
+                jobs = [j for j in jobs if j not in ((0, "A0n"), (0, "P"))] + [
+                    j for j in ((0, "P"), (0, "A0n")) if j in jobs]
             while jobs:
                 batch = []
                 reserve = 0.0
+                reserved_tokens = 0
                 while jobs and len(batch) < min(remaining, workers):
-                    amount = allowance(jobs[-1][1])
-                    if cost + reserve + amount > usd:
+                    amount, tokens = budget(jobs[-1][1], lab_luna)
+                    if cost + reserve + amount > usd or (lab_luna and tokens_used + reserved_tokens + tokens > lab_tokens):
                         break
                     reserve += amount
+                    reserved_tokens += tokens
                     batch.append(jobs.pop())
                 if not batch:
-                    print(f"Call or dollar limit reached. Estimated spend USD {cost:.4f}")
+                    print(f"Call, dollar or token limit reached. OpenAI USD {cost:.4f}, lab tokens {tokens_used:,}")
+                    print("Unusable replies:", dict(Counter(group(r) for i, r in journal
+                                                           if answer(cases, journal, i, r) is None)))
                     return
-                run_batch(folder, batch, cases, journal, key, sealed, pool, file)
+                run_batch(folder, batch, cases, journal, keys, sealed, pool, file)
                 remaining -= len(batch)
                 cost += sum(journal[k]["estimated_usd"] for k in batch)
+                tokens_used += sum(journal[k]["lab_tokens"] for k in batch)
                 if len(jobs) % 100 < len(batch):
                     print(f"Phase {phase+1}/4, {len(jobs)} left in phase, USD {cost:.4f}", flush=True)
     print("Collection complete.")

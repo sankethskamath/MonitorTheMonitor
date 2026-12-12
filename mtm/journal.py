@@ -5,6 +5,7 @@ import os
 import random
 
 from .data import fixtures, load, make, read, save
+from .providers import provider, request_hash
 from .protocol import (
     ALL, ARMS, BATCH, PHASES, POST, PRE, SHADOW, canonical, choices, digest,
     parse, render, request, scores,
@@ -89,7 +90,10 @@ def validate(folder, *, complete=False):
                         raise ValueError("Unexpected receipt")
                 if role in POST and not committed:
                     raise ValueError("Missing pre-outcome commitment")
-                if row["request_sha"] != digest(payload(cases, journal, i, role)):
+                route = provider(role, data["lab_luna"])
+                if data["stage"] != "demo" and row.get("provider") != route:
+                    raise ValueError("Receipt provider differs from frozen routing")
+                if row["request_sha"] != request_hash(payload(cases, journal, i, role), route):
                     raise ValueError(f"Changed input for {i}/{role}")
                 if role in POST and row["commitment"] != seal_sha:
                     raise ValueError("Outcome refers to different choices")
@@ -127,5 +131,6 @@ def demo(folder):
                     hit = rng.random() < (0.86 if role == "H" else p)
                     output = canonical(dict(step=y if hit else (-1 if y >= 0 else 0)))
                 row = dict(index=i, role=role, text=output, estimated_usd=0, actual_model="fixture",
-                           request_sha=digest(payload(cases, journal, i, role)), commitment=sealed)
+                           request_sha=request_hash(payload(cases, journal, i, role), provider(role, False)),
+                           commitment=sealed)
                 append(file, journal, row, sync=False)

@@ -41,3 +41,6 @@ jobs:
           python -m mtm prepare
           python -m mtm collect runs/pilot/dev
           python -m mtm collect runs/pilot/test
+          python -m mtm prepare runs/lab --lab-luna
+          python -m mtm collect runs/lab/dev
+          python -m mtm collect runs/lab/test

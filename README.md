@@ -33,6 +33,8 @@ A positive C can coexist with zero G if both procedures share a worst case. See 
 
 ## Prepare the real pilot
 
+**Using two keys?** Follow the [split-provider quickstart](docs/lab.md) to send Sol to OpenAI and Luna to Experiential. Set `--lab-luna` when preparing the split. The commands below use OpenAI for both models.
+
 The next commands fetch public [ProcessBench](https://huggingface.co/datasets/Qwen/ProcessBench) data, freeze a development/test split and preview costs. They make **no paid requests**.
 
 ```bash

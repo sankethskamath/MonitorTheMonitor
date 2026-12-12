@@ -26,9 +26,12 @@ def main(argv=None):
     command("fetch", "Download the pinned public ProcessBench files", "data")
     p = command("prepare", "Freeze development and test manifests", "runs/pilot")
     p.add_argument("--data", type=Path, default=Path("data"))
+    p.add_argument("--lab-luna", action="store_true", help="Freeze Luna on Experiential and Sol on OpenAI")
     command("status", "Validate a split and show progress without using the API")
     p = command("collect", "Preview by default. Paid mode requires explicit limits")
-    p.add_argument("--authorize-paid", action="store_true", help="Send requests to the live Responses API")
+    p.add_argument("--authorize-paid", action="store_true", help="Send requests to the configured providers")
+    p.add_argument("--prompt-keys", action="store_true", help="Enter keys privately instead of reading the environment")
+    p.add_argument("--lab-tokens", type=int, default=42_000_000, help="Rolling 24-hour lab token limit for this study")
     p.add_argument("--reviewed-dev", action="store_true", help="Confirm inspection of development before test")
     p.add_argument("--usd", type=float, default=0, help="Cumulative planning limit for this folder")
     p.add_argument("--max-calls", type=int, default=1, help="New requests this invocation")
@@ -38,12 +41,13 @@ def main(argv=None):
         if a.cmd == "fetch":
             fetch(a.folder)
         elif a.cmd == "prepare":
-            prepare(a.folder, a.data)
+            prepare(a.folder, a.data, lab_luna=a.lab_luna)
         elif a.cmd == "status":
             status(a.folder)
         elif a.cmd == "collect":
             collect(a.folder, paid=a.authorize_paid, usd=a.usd, max_calls=a.max_calls,
-                    workers=a.workers, reviewed_dev=a.reviewed_dev)
+                    workers=a.workers, reviewed_dev=a.reviewed_dev,
+                    prompt_keys=a.prompt_keys, lab_tokens=a.lab_tokens)
         else:
             if a.cmd == "demo":
                 demo(a.folder)

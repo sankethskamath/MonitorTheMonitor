@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from urllib.request import urlopen
 
-from .protocol import ALL, BATCH, PARTS, PER_CASE, canonical, digest, render
+from .protocol import ALL, BATCH, PARTS, canonical, digest, render
+from .providers import plan
 
 PIN = "3bdcd5371ed567559a78f559c01c13a6deee7604"
 URL = f"https://huggingface.co/datasets/Qwen/ProcessBench/resolve/{PIN}/"
@@ -104,7 +105,7 @@ def fingerprint():
     return digest({p.name: p.read_text("utf-8") for p in sorted(Path(__file__).parent.glob("*.py"))})
 
 
-def make(folder, cases, stage):
+def make(folder, cases, stage, *, lab_luna=False):
     if stage not in ("dev", "test", "demo"):
         raise ValueError("Unrecognized run type")
     if len(cases) % BATCH or any(sum(c["part"] == p for c in cases) < 2 * BATCH for p in PARTS):
@@ -113,21 +114,21 @@ def make(folder, cases, stage):
         if len({c["part"] for c in cases[i:i+BATCH]}) != 1:
             raise ValueError("A batch may not cross data sources")
     folder.mkdir(parents=True, exist_ok=False)
-    data = dict(stage=stage, cases=cases, pin=PIN, code=fingerprint())
+    data = dict(stage=stage, cases=cases, pin=PIN, code=fingerprint(), lab_luna=lab_luna)
     save(folder / "data.json", data)
     save(folder / "manifest.json", {"sha256": digest(data)})
     n = len(cases)
-    cost = 0 if stage == "demo" else n * PER_CASE
-    print(f"{folder}: {n} cases, {n * len(ALL)} calls, planned USD {cost:.2f}")
+    cost = "simulated" if stage == "demo" else plan(n, lab_luna)
+    print(f"{folder}: {n} cases, {n * len(ALL)} calls, {cost}")
     return data
 
 
-def prepare(folder, directory):
+def prepare(folder, directory, *, lab_luna=False):
     splits, meta = select(directory)
     folder.mkdir(parents=True, exist_ok=False)
     save(folder / "source.json", meta)
     for name, cases in splits.items():
-        make(folder / name, cases, name)
+        make(folder / name, cases, name, lab_luna=lab_luna)
 
 
 def load(folder):
