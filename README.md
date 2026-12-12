@@ -43,7 +43,7 @@ python -m mtm prepare
 python -m mtm collect runs/pilot/dev
 ```
 
-Start with **50 development cases**. Review quality, error coverage and billing before the **500 held-out cases**. See the [runbook](docs/runbook.md) for manual downloads, opt-in collection, thresholds, recovery and a cost breakdown. The configured full-stage planning estimate is USD 93.83. Verify current pricing and model access before use.
+Start with **50 development cases**. Review quality, error coverage and billing before the **500 held-out cases**. See the [runbook](docs/runbook.md) for manual downloads, opt-in collection, thresholds, recovery and a cost breakdown. The configured full-stage planning estimate is USD 102.28. Verify current pricing and model access before use.
 
 The collector requires explicit paid authorization, a cumulative planning limit and an API key. Results and benchmark files stay local by default. Keep the original Git revision with your run.
 

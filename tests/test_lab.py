@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from mtm.analysis import score
@@ -40,7 +41,9 @@ class LabTests(unittest.TestCase):
         self.assertEqual(req.get_header("Authorization"), "Bearer lab-secret")
         self.assertEqual(data["model"], WEAK)
         self.assertEqual([m["role"] for m in data["messages"]], ["system", "user"])
-        self.assertEqual(data["max_tokens"], 1536)
+        is_vote = "Optional note" in data["messages"][1]["content"]
+        self.assertEqual(data["max_tokens"], 1536 if is_vote else 4096)
+        self.assertTrue(req.get_header("Idempotency-key"))
         self.assertEqual(data["reasoning_effort"], "low")
         self.assertNotIn("instructions", data)
         raw = dict(model="openai/" + WEAK, id="mock", provider="mock",
@@ -60,7 +63,67 @@ class LabTests(unittest.TestCase):
         self.assertAlmostEqual(sum(output["estimated_usd"].values()), 40 * 0.00045)
         for f in self.dev.iterdir():
             self.assertNotIn("-secret", f.read_text("utf-8"))
-        self.assertEqual(plan(50, True), "OpenAI USD 6.22, lab tokens 12,943,200")
+        self.assertEqual(plan(50, True), "OpenAI USD 6.22, lab tokens 14,479,200")
+        ids = [j["retry_id"] for j in journal.values() if j["provider"] == LAB]
+        self.assertEqual(len(set(ids)), 480)
+
+    @staticmethod
+    def failure(status, code="", after="0"):
+        body = io.BytesIO(canonical({"error": {"code": code}}).encode())
+        return HTTPError(URLS[LAB], status, "Mock failure", {"Retry-After": after}, body)
+
+    @patch("mtm.collect.time.sleep")
+    def test_transient_lab_error_reuses_one_key_and_records_once(self, sleep):
+        errors = [self.failure(503, after="5"), self.failure(429, "rate_limit_exceeded")]
+        sent = []
+
+        def intermittent(req, timeout):
+            sent.append((req.get_header("Idempotency-key"), req.data))
+            if errors:
+                raise errors.pop(0)
+            return self.respond(req, timeout)
+
+        self.requests.side_effect = intermittent
+        collect(self.dev, paid=True, usd=1, max_calls=1)
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(len(set(sent)), 1)
+        self.assertGreaterEqual(sleep.call_args_list[0].args[0], 5)
+        _, journal = validate(self.dev)
+        self.assertEqual(len(journal), 1)
+        self.assertEqual(journal[0, "A0n"]["retried_statuses"], [503, 429])
+        self.assertEqual(recent_lab_tokens(journal), 100)
+        self.assertFalse((self.dev / "batch.pending").exists())
+
+    @patch("mtm.collect.time.sleep")
+    def test_persistent_failure_keeps_pending_and_other_receipt(self, sleep):
+        def mixed(req, timeout):
+            if req.full_url == URLS[LAB]:
+                raise self.failure(503)
+            return self.respond(req, timeout)
+
+        self.requests.side_effect = mixed
+        with self.assertRaisesRegex(RuntimeError, "experiential 0/A0n"):
+            collect(self.dev, paid=True, usd=1, max_calls=2, workers=2)
+        self.assertEqual(sleep.call_count, 7)
+        self.assertGreaterEqual(sum(c.args[0] for c in sleep.call_args_list), 30)
+        self.assertTrue((self.dev / "batch.pending").exists())
+        self.assertEqual(set(validate(self.dev)[1]), {(0, "P")})
+
+    @patch("mtm.collect.time.sleep")
+    def test_quota_rejection_is_not_retried(self, sleep):
+        self.requests.side_effect = self.failure(429, "insufficient_quota")
+        with self.assertRaises(RuntimeError):
+            collect(self.dev, paid=True, usd=1, max_calls=1)
+        self.assertEqual(self.requests.call_count, 1)
+        sleep.assert_not_called()
+
+    @patch("mtm.collect.time.sleep")
+    def test_openai_error_is_not_retried(self, sleep):
+        collect(self.dev, paid=True, usd=1, max_calls=1)
+        self.requests.side_effect = HTTPError(URLS[OPENAI], 503, "mock", {}, io.BytesIO())
+        with self.assertRaisesRegex(RuntimeError, "openai 0/P"):
+            collect(self.dev, paid=True, usd=1, max_calls=1)
+        sleep.assert_not_called()
 
     def test_missing_key_does_not_fall_back(self):
         del os.environ["EXPERIENTIAL_API_KEY"]

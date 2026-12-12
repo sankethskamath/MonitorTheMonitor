@@ -1,4 +1,4 @@
-"""Resumable, explicitly paid collection. No retries after ambiguous submissions."""
+"""Resumable collection with bounded retries for transient lab HTTP errors."""
 
 import json
 import getpass
@@ -10,13 +10,14 @@ import random
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from email.utils import parsedate_to_datetime
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 from .data import read, save
 from .journal import answer, append, calls, commit, payload, validate
-from .protocol import (
-    ALL, PHASES, PRICES, canonical, digest, group, limits, request,
-)
+from .protocol import ALL, NOTE_CAP, PHASES, PRICES, VOTE_CAP, canonical, digest, group, limits, request
 from .providers import KEY_NAMES, LAB, OPENAI, URLS, budget, lab_output, plan, provider, request_hash, wire
 
 STAGE_CAP = {"dev": 9, "test": 86}
@@ -61,14 +62,58 @@ def credentials(lab_luna, prompt):
     return keys
 
 
-def send(i, role, body, route, api_key, sealed):
+def retry_delay(error, attempt):
+    """Honor the gateway's minimum wait. Stop rather than retrying too early."""
+    if attempt >= 8:
+        return None
+    if error.code == 429:
+        try:
+            code = json.loads(error.read(8192))["error"]["code"]
+        except (ValueError, TypeError, KeyError):
+            return None
+        if code not in ("rate_limit_exceeded", "admission_capacity_exceeded"):
+            return None
+    elif error.code not in (500, 502, 503, 504):
+        return None
+    wait = (error.headers or {}).get("Retry-After", "0")
+    try:
+        minimum = float(wait)
+    except ValueError:
+        try:
+            minimum = parsedate_to_datetime(wait).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return None
+    if not math.isfinite(minimum) or minimum > 120:
+        return None
+    return max(minimum, min(2 ** (attempt - 1), 8)) + random.uniform(0, 0.5)
+
+
+def send(i, role, body, route, api_key, sealed, retry_id=None):
     req = Request(URLS[route], data=canonical(wire(body, route)).encode(), method="POST",
                   headers={"Content-Type": "application/json"})
     req.add_unredirected_header("Authorization", "Bearer " + api_key)
+    if route == LAB:
+        # Identical prompts in different replicas must remain independent.
+        # Reuse a key only for attempts at this one logical call.
+        if not retry_id:
+            raise ValueError("Lab request missing idempotency key")
+        req.add_unredirected_header("Idempotency-Key", retry_id)
     start = time.time()
-    with urlopen(req, timeout=300) as response:
-        ignored = getattr(response, "headers", {}).get("x-experiential-ignored-parameters", "")
-        raw = json.load(response)
+    retries = []
+    while True:
+        try:
+            with urlopen(req, timeout=300) as response:
+                ignored = getattr(response, "headers", {}).get("x-experiential-ignored-parameters", "")
+                raw = json.load(response)
+            break
+        except HTTPError as exc:
+            with exc:
+                delay = retry_delay(exc, 1 + len(retries)) if route == LAB else None
+            if delay is None:
+                raise
+            retries.append(exc.code)
+            print(f"Lab HTTP {exc.code} on {i}/{role}. Retry {len(retries)}/7 in {delay:.1f}s.", flush=True)
+            time.sleep(delay)
     if route == LAB:
         status_code, text, tokens = lab_output(raw)
         cost = 0.0
@@ -79,6 +124,8 @@ def send(i, role, body, route, api_key, sealed):
         index=i, role=role, request_sha=request_hash(body, route), commitment=sealed,
         model=body["model"], actual_model=raw["model"], status=status_code,
         request_id=raw["id"], text=text, usage=raw["usage"], provider=route,
+        retry_id=retry_id, retried_statuses=retries,
+        finish_reason=raw["choices"][0].get("finish_reason") if route == LAB else status_code,
         upstream=raw.get("provider"), ignored_parameters=ignored, lab_tokens=tokens,
         started=start, seconds=time.time() - start, estimated_usd=cost,
     )
@@ -100,6 +147,19 @@ def preflight(cases):
         for role in ("P", "H", "A0n", "B0n", "A0", "B0"):
             request(case, role, "x" * 4500)
     print(f"Checked all six prompt templates on {len(cases)} cases.")
+    print(f"Luna output limits: {NOTE_CAP} tokens per preliminary note, {VOTE_CAP} per final vote.")
+
+
+def show_quality(cases, journal):
+    total = Counter(group(role) for _, role in journal)
+    errors = Counter(group(r) for i, r in journal if answer(cases, journal, i, r) is None)
+    print("Unusable replies:", dict(errors))
+    for name in ("A_notes", "B_notes", "A_votes", "B_votes"):
+        if total[name]:
+            print(f"{name}: {total[name] - errors[name]}/{total[name]} usable")
+    retried = sum(len(row.get("retried_statuses", [])) for row in journal.values())
+    if retried:
+        print("HTTP retries on recorded calls:", retried)
 
 
 def status(folder):
@@ -112,9 +172,11 @@ def status(folder):
               sum(r["lab_tokens"] for r in journal.values()))
     print("Manifest:", digest(data))
     print("Commitment:", "recorded" if (folder / "commit.json").exists() else "pending")
-    errors = Counter(group(r) for i, r in journal if answer(cases, journal, i, r) is None)
-    print("Unusable replies:", dict(errors))
+    show_quality(cases, journal)
     if (folder / "batch.pending").exists():
+        for item in read(folder / "batch.pending"):
+            if (item["index"], item["role"]) not in journal:
+                print(f"Missing receipt: {item['provider']} {item['index']}/{item['role']}")
         print("Unresolved submission. Inspect batch.pending before continuing.")
     if (folder / ".collect.lock").exists():
         print("Collector running or interrupted.")
@@ -125,16 +187,20 @@ def run_batch(folder, jobs, cases, journal, keys, sealed, pool, file):
     lab_luna = LAB in keys
     pending = folder / "batch.pending"
     batch = [(i, r, payload(cases, journal, i, r), provider(r, lab_luna)) for i, r in jobs]
-    save(pending, [dict(index=i, role=r, provider=p, request_sha=request_hash(body, p))
-                   for i, r, body, p in batch])
-    futures = [pool.submit(send, i, role, body, p, keys[p], sealed) for i, role, body, p in batch]
+    entries = [dict(index=i, role=r, provider=p, request_sha=request_hash(body, p),
+                    retry_id=uuid4().hex if p == LAB else None)
+               for i, r, body, p in batch]
+    save(pending, entries)
+    futures = {pool.submit(send, i, role, body, p, keys[p], sealed, entry["retry_id"]): (p, i, role)
+               for (i, role, body, p), entry in zip(batch, entries)}
     errors = []
     for future in as_completed(futures):
         try:
             row = future.result()
         except Exception as exc:
             # Finish recording other workers' responses before stopping.
-            errors.append(str(exc))
+            p, i, role = futures[future]
+            errors.append(f"{p} {i}/{role}: {exc}")
             continue
         append(file, journal, row)
         dollars, tokens = budget(row["role"], lab_luna)
@@ -223,8 +289,7 @@ def _collect(folder, usd, remaining, workers, reviewed_dev, prompt_keys, lab_tok
                     batch.append(jobs.pop())
                 if not batch:
                     print(f"Call, dollar or token limit reached. OpenAI USD {cost:.4f}, lab tokens {tokens_used:,}")
-                    print("Unusable replies:", dict(Counter(group(r) for i, r in journal
-                                                           if answer(cases, journal, i, r) is None)))
+                    show_quality(cases, journal)
                     return
                 run_batch(folder, batch, cases, journal, keys, sealed, pool, file)
                 remaining -= len(batch)
@@ -232,4 +297,5 @@ def _collect(folder, usd, remaining, workers, reviewed_dev, prompt_keys, lab_tok
                 tokens_used += sum(journal[k]["lab_tokens"] for k in batch)
                 if len(jobs) % 100 < len(batch):
                     print(f"Phase {phase+1}/4, {len(jobs)} left in phase, USD {cost:.4f}", flush=True)
+    show_quality(cases, journal)
     print("Collection complete.")

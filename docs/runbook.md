@@ -26,10 +26,12 @@ Every run has `data.json` with private reference labels and a code fingerprint. 
 
 | Stage | Cases | Sol calls | Luna calls | Planning estimate | Local maximum |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Development | 50 | 100 | 1,200 | $8.53 | $9 |
-| Held out | 500 | 1,000 | 12,000 | $85.30 | $86 |
+| Development | 50 | 100 | 1,200 | $9.30 | $9 |
+| Held out | 500 | 1,000 | 12,000 | $92.98 | $86 |
 
-At the configured standard USD rates per million input/output tokens, Sol is 2/10 and Luna is 0.10/0.50. Each case gets two Sol calls with an 8,500 input allowance and a 4,096 output cap. Twelve Luna notes and twelve final votes use respective input allowances of 7,000 and 11,500, with a 1,536 output cap. All calls request low reasoning effort. The allowance includes a 25% input premium. Estimated receipt costs use reported tokens without cache discounts and include a write premium where reported.
+At the configured standard USD rates per million input/output tokens, Sol is 2/10 and Luna is 0.10/0.50. Each case gets two Sol calls with an 8,500 input allowance and a 4,096 output cap. Twelve Luna notes and twelve final votes use respective input allowances of 7,000 and 11,500, with respective output caps of 4,096 and 1,536. All calls request low reasoning effort. The allowance includes a 25% input premium. Estimated receipt costs use reported tokens without cache discounts and include a write premium where reported.
+
+These full-cap planning estimates exceed the existing OpenAI-only spending limits. The collector uses estimated actual usage plus reservations for the next batch and may stop early. Split-provider runs have separate lab accounting.
 
 **The planning guard is local.** Check [live prices](https://developers.openai.com/api/docs/pricing), [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create/), rate limits, model availability and organizational data settings. Allow for billing differences and use a separate spending safeguard. Changing the account, endpoint or pricing can invalidate these estimates.
 
@@ -64,6 +66,11 @@ python -m mtm score runs/pilot/test
 Score verifies requests and choices, then writes an aggregate HTML report, a batch-level CSV and a detailed JSON summary. Re-scoring replaces those derived files. It never calls a model. See [analysis definitions](protocol.md).
 
 ## Interruption and recovery
+
+For the [Experiential gateway](https://docs.experientiallabs.ai/docs/errors), the collector retries HTTP 500, 502, 503, 504 and explicit rate or admission throttles up to seven times. It waits with exponential backoff and jitter, respects Retry-After, and stops if the server asks for more than two minutes. Each logical call uses a distinct [idempotency key](https://docs.experientiallabs.ai/docs/chat-completions), reused for that call's retries only. Provider replay is best effort and may be lost after a restart. Billing and local usage can diverge. Call limits count logical calls, excluding these extra HTTP attempts.
+
+OpenAI errors, unknown timeouts, authentication errors and quota rejections still stop collection. An interrupted batch remains on disk. Use the status command for missing receipt IDs and note usability by arm.
+
 
 - `receipts.jsonl` contains sensitive text, usage and request IDs. Each completed request is journaled even if the response is malformed. A malformed response stays in the study.
 - `.collect.lock` prevents concurrent collectors. After a crash, verify the recorded process has stopped before archiving a stale lock outside the run.

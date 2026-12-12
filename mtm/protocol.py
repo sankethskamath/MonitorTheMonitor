@@ -13,6 +13,8 @@ SHADOW = (0, 1)
 EVAL = (2, 3, 4, 5)
 METHODS = ("shadow", "direct", "confidence", "length")
 PARTS = ("olympiadbench", "omnimath")
+NOTE_CAP = 4096
+VOTE_CAP = 1536
 
 
 def canonical(obj):
@@ -87,7 +89,11 @@ def group(role):
 def limits(role):
     if role in ("P", "H"):
         return STRONG, 8500, 4096
-    return WEAK, 7000 if role.endswith("n") else 11500, 1536
+    # The cap includes hidden reasoning. Both preliminary workflows get
+    # the same room. The second pass only returns the decision.
+    if role.endswith("n"):
+        return WEAK, 7000, NOTE_CAP
+    return WEAK, 11500, VOTE_CAP
 
 
 def allowance(role):

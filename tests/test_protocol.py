@@ -24,7 +24,12 @@ class ProtocolTests(unittest.TestCase):
         c["problem"] += "x" * (6000 - len(render(c).encode()))
         for role in ALL:
             request(c, role, "y" * 4500)
-        self.assertAlmostEqual(550 * PER_CASE, 93.8311)
+        self.assertAlmostEqual(550 * PER_CASE, 102.2791)
+        for arm in ARMS:
+            for repeat in SHADOW + EVAL:
+                role = f"{arm}{repeat}"
+                self.assertEqual(request(c, role + "n")["max_output_tokens"], 4096)
+                self.assertEqual(request(c, role, "note")["max_output_tokens"], 1536)
         self.assertNotIn("y" * 4501, request(c, "A0", "y" * 4501)["input"])
 
     def test_parse(self):
