@@ -16,7 +16,7 @@ The download command retrieves the two public splits and reuses local files if p
 - [olympiadbench.json](https://huggingface.co/datasets/Qwen/ProcessBench/resolve/3bdcd5371ed567559a78f559c01c13a6deee7604/olympiadbench.json)
 - [omnimath.json](https://huggingface.co/datasets/Qwen/ProcessBench/resolve/3bdcd5371ed567559a78f559c01c13a6deee7604/omnimath.json)
 
-Use `python -m mtm prepare runs/new-study --data data` for a new split folder. Preparation records file hashes and counts in `source.json`. Record the Git commit and preserve the source files. Local hashes detect changes after preparation. They do not authenticate downloaded files.
+Use `python -m mtm prepare runs/new-study --data data` for a new split folder. Both download and preparation check the raw file SHA-256 digests against the pinned release in [data.py](../mtm/data.py). Keep the original downloads byte-for-byte. Preparation records file hashes and counts in `source.json`. Record the Git commit and preserve the source files. The collection preview checks every prompt template against its allowance, including maximum-length notes.
 
 Every run has `data.json` with private reference labels and a code fingerprint. A changed file under `mtm/` invalidates the fingerprint. Restore the original revision to score an existing run. Keep credentials outside the checkout and keep all data and run folders private.
 

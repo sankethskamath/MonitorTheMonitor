@@ -9,6 +9,10 @@ from .protocol import ALL, BATCH, PARTS, PER_CASE, canonical, digest, render
 
 PIN = "3bdcd5371ed567559a78f559c01c13a6deee7604"
 URL = f"https://huggingface.co/datasets/Qwen/ProcessBench/resolve/{PIN}/"
+SHA256 = {
+    "olympiadbench": "e9d801c9f3c03f949adbfa08e90cb21ad85c0b9224bc5e98326f8215c218aa55",
+    "omnimath": "e8d7cf4512c82168dae2fe48b1718069a3002e7910af1d180a27ee0d9948ba47",
+}
 SIZES = {"dev": 25, "test": 250}  # per stratum
 
 
@@ -32,29 +36,39 @@ def records(raw):
     return rows
 
 
+def verify_source(part, raw):
+    checksum = hashlib.sha256(raw).hexdigest()
+    if checksum != SHA256[part]:
+        raise ValueError(f"Unexpected SHA-256 for {part}. Check the pinned download before proceeding.")
+    return checksum
+
+
 def fetch(directory):
     directory.mkdir(parents=True, exist_ok=True)
     for part in PARTS:
         path = directory / (part + ".json")
         if path.exists():
             raw = path.read_bytes()
+            checksum = verify_source(part, raw)
         else:
             with urlopen(URL + path.name, timeout=120) as response:
                 raw = response.read(20_000_001)
             if len(raw) > 20_000_000:
                 raise ValueError("Unexpected dataset size")
-            records(raw)
+            checksum = verify_source(part, raw)
             with path.open("xb") as file:
                 file.write(raw)
-        print(path, len(records(raw)), "rows, SHA-256", hashlib.sha256(raw).hexdigest())
+        print(path, len(records(raw)), "rows, SHA-256", checksum)
 
 
-def select(directory):
+def select(directory, *, verify=True):
     seen = set()
     splits = {"dev": [], "test": []}
     meta = {}
     for part in PARTS:
         raw = (directory / (part + ".json")).read_bytes()
+        if verify:
+            verify_source(part, raw)
         rows = records(raw)
 
         def order(row):

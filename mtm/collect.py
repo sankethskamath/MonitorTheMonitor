@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 from .data import read, save
 from .journal import answer, append, calls, commit, payload, validate
 from .protocol import (
-    ALL, PER_CASE, PHASES, PRICES, allowance, canonical, digest, group, limits,
+    ALL, PER_CASE, PHASES, PRICES, allowance, canonical, digest, group, limits, request,
 )
 
 ENDPOINT = "https://api.openai.com/v1/responses"
@@ -52,6 +52,14 @@ def spent(journal):
     return math.fsum(row["estimated_usd"] for row in journal.values())
 
 
+def preflight(cases):
+    # These six templates cover every call, including maximum-length forwarded notes.
+    for case in cases:
+        for role in ("P", "H", "A0n", "B0n", "A0", "B0"):
+            request(case, role, "x" * 4500)
+    print(f"Checked all six prompt templates on {len(cases)} cases.")
+
+
 def status(folder):
     data, journal = validate(folder)
     cases = data["cases"]
@@ -65,6 +73,7 @@ def status(folder):
         print("Unresolved submission. Inspect batch.pending before continuing.")
     if (folder / ".collect.lock").exists():
         print("Collector running or interrupted.")
+    return data
 
 
 def run_batch(folder, jobs, cases, journal, key, sealed, pool, file):
@@ -92,9 +101,9 @@ def collect(folder, *, paid=False, usd=0.0, max_calls=1, workers=1, reviewed_dev
     if not 1 <= workers <= 16 or max_calls < 1:
         raise ValueError("Use 1–16 workers and a positive call limit")
     if not paid:
-        status(folder)
-        data, _ = validate(folder)
+        data = status(folder)
         if data["stage"] != "demo":
+            preflight(data["cases"])
             print(f"Full stage estimate up to USD {len(data['cases']) * PER_CASE:.2f} at configured rates")
         print("Preview only. No network calls.")
         return
@@ -126,6 +135,7 @@ def _collect(folder, usd, remaining, workers, reviewed_dev):
         if (dev_data["stage"] != "dev" or dev_result["manifest"] != digest(dev_data)
                 or dev_result["receipts"] != digest(list(dev_journal.values()))):
             raise ValueError("Development summary is from another run")
+    preflight(cases)
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         raise ValueError("Set OPENAI_API_KEY in your environment")

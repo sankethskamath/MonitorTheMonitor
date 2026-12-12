@@ -47,10 +47,12 @@ class WorkflowTests(unittest.TestCase):
                     for r in cases if r["part"] == part]
             payload = canonical(rows) if part == PARTS[0] else "\n".join(map(canonical, rows))
             (self.root / (part + ".json")).write_text(payload, encoding="utf-8")
-        split, _ = select(self.root)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            select(self.root)
+        split, _ = select(self.root, verify=False)
         self.assertEqual(len(split["test"]), 500)
         self.assertEqual(len({r["problem"] for rows in split.values() for r in rows}), 550)
-        self.assertEqual(split, select(self.root)[0])
+        self.assertEqual(split, select(self.root, verify=False)[0])
 
     def test_offline_default_and_limits(self):
         with patch.dict(os.environ, {}, clear=True):
