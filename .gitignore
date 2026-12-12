@@ -1,0 +1,44 @@
+# Credentials and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.venv/
+venv/
+
+# Data, unreleased labels, model responses and spending records
+/data/
+/runs/
+/run/
+/demo/
+/example/
+/artifacts/
+**/r/
+**/*.pending
+**/.collect.lock
+**/data.json
+**/source.json
+**/commit.json
+**/summary.json
+**/blocks.csv
+**/costs.csv
+**/report.html
+**/receipts.jsonl
+**/olympiadbench.json
+**/omnimath.json
+
+# Build and test artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.DS_Store
+.vscode/
+.idea/
