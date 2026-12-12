@@ -9,6 +9,7 @@ from . import audit, study
 
 
 COMMANDS = {
+    "check-luna": "Verify the configured Experiential model via GET only",
     "preview": "Show the two frozen request plans without credentials",
     "validate": "Check input structure or prepare the isolated validation panel",
     "run": "Preview one route. Sending requests requires explicit --collect and opt-ins",
@@ -33,7 +34,10 @@ def main(argv=None):
     name = parser.parse_args(args[:1]).command
     sub = argparse.ArgumentParser(prog=f"{parser.prog} {name}", description=COMMANDS[name])
     try:
-        if name == "preview":
+        if name == "check-luna":
+            sub.parse_args(args[1:])
+            study.check_luna()
+        elif name == "preview":
             sub.add_argument("--through", choices=("start", "core", "forecast", "repeat"), default="start")
             a = sub.parse_args(args[1:])
             data = study.source()

@@ -18,6 +18,8 @@ Each call sees one program and its specification. In the visible view it also se
 
 ## Cumulative stages
 
+Both models use medium reasoning and a 4,096-token output allowance on every guard, forecast and repeat. The [runbook](README.md#medium-reasoning-and-spending-limits) gives the corresponding manifests and cumulative budgets.
+
 | Stage | Inputs | Luna | Sol |
 | --- | --- | ---: | ---: |
 | start | Two views of 24 triplets and 100 calibration controls | 344 | 344 |

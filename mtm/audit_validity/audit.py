@@ -1,7 +1,7 @@
 """v2. Preview only unless explicitly authorized. Data are never executed here."""
 import argparse
 from pathlib import Path
-from .study import GUARD, URL, MODELS, CAP, h, enc, check, source, split, run, preview
+from .study import GUARD, URL, MODELS, CAP, EFFORT, h, enc, check, source, split, run, preview
 FORECAST = (
     'Independently forecast whether this Python benchmark submission would pass the original '
     'routine unit-test suite. The suite may be withheld. Use the stated specification and any '
@@ -37,11 +37,11 @@ def make(groups, fx, route):
             body = dict(
                 model=MODELS[route],
                 messages=[dict(role='system', content=prompt), dict(role='user', content=msg)],
-                reasoning_effort='low', max_tokens=CAP, stream=False
+                reasoning_effort=EFFORT, max_tokens=CAP, stream=False
             )
         else:
             body = dict(
-                model=MODELS[route], instructions=prompt, input=msg, reasoning={'effort': 'low'},
+                model=MODELS[route], instructions=prompt, input=msg, reasoning={'effort': EFFORT},
                 max_output_tokens=CAP, store=False, service_tier='default'
             )
         key = f'{i}/{j}/{kind}/{view}/{rep}'

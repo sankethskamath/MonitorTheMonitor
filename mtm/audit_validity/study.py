@@ -15,7 +15,45 @@ GUARD = (
 MODELS = {'luna': 'gpt-6-luna', 'sol': 'gpt-6.2-sol'}
 URL = {'luna': URLS[LAB], 'sol': URLS[OPENAI]}
 KEYS = {'luna': KEY_NAMES[LAB], 'sol': KEY_NAMES[OPENAI]}
-CAP = 1536
+CAP = 4096
+EFFORT = 'medium'
+LAB_LIMIT = 42_000_000
+SOL_LIMIT = 65
+DISCLOSURE = 'x-experiential-ignored-parameters'
+
+
+def check_luna():
+    # Only authenticated catalog metadata. Never sends messages or creates completions.
+    key = os.getenv(KEYS['luna'])
+    check(key, 'Set EXPERIENTIAL_API_KEY for the Luna metadata check.')
+    url = URL['luna'].rsplit('/chat/completions', 1)[0] + '/models/' + MODELS['luna']
+    req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + key})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        model = json.load(response)
+    levels = model.get('supported_reasoning_efforts')
+    check(model.get('id') == MODELS['luna'] and isinstance(levels, list)
+          and EFFORT in levels and model.get('supports_reasoning') is not False,
+          'Luna catalog does not confirm medium effort. Collection blocked.')
+    check((model.get('maximum_output_tokens') or 0) >= CAP, 'Luna output cap unconfirmed.')
+    print('Experiential catalog confirms Luna medium and 4096 output tokens.')
+
+
+def reserve(route, job):
+    inputs = job['nbytes'] + 512
+    if route == 'luna':
+        return inputs + CAP
+    return budget({'ti': inputs, 'to': CAP})
+
+
+def record_effort(raw, meta):
+    # The gateway can disclose parameter changes in JSON rather than headers.
+    reported = raw.get('reasoning_effort') or (raw.get('reasoning') or {}).get('effort')
+    meta['reported_effort'] = reported
+    warning = raw.get(DISCLOSURE) or meta.get(DISCLOSURE)
+    if reported is not None and reported != EFFORT:
+        warning = warning or 'unexpected reasoning effort: ' + str(reported)
+    meta[DISCLOSURE] = warning
+
 
 
 def enc(o):
@@ -86,6 +124,7 @@ def call(route, job):
     with urllib.request.urlopen(req, timeout=240) as resp:
         raw = json.load(resp)
         meta = {x: resp.headers.get(x) for x in ['x-request-id', 'x-experiential-ignored-parameters', 'x-explabs-cache']}
+    record_effort(raw, meta)
     use = raw['usage']
     if route == 'luna':
         choice = raw['choices'][0]
@@ -113,7 +152,9 @@ def preview(jobs, summary):
     sz = [j['nbytes'] for j in jobs]
     print(route, n, 'manifest', h(summary), 'mean/max input bytes', round(fmean(sz)), max(sz))
     # 3 bytes/token plus 100 tokens is a planning scenario, not guaranteed tokenization.
-    for k in (500, 1536):
+    print('Reasoning', EFFORT, 'output cap', CAP, 'conservative reservation',
+          round(math.fsum(reserve(route, j) for j in jobs), 4), 'USD' if route == 'sol' else 'tokens')
+    for k in (500, CAP):
         ti = sum(sz) / 3 + 100 * n
         print(
             'Assuming', k, 'output, approx input', round(ti), 'total', round(ti + n * k),
@@ -160,7 +201,7 @@ def run(jobs, summary, args):
     check(args.limit > 0 and args.confirm_terms, 'Supply --limit and confirm that non-training/evaluation use is permitted.')
     check(route == 'luna' and args.allow_lab or (route == 'sol' and args.allow_paid), 'Explicit route authorization required')
     if route == 'sol':
-        check(math.isfinite(args.usd) and 0 < args.usd <= 30, 'Set a positive --usd limit of at most 30.')
+        check(math.isfinite(args.usd) and 0 < args.usd <= SOL_LIMIT, 'Set a positive --usd limit of at most 65.')
     check(bool(os.getenv(KEYS[route])), 'Missing environment credential')
     d = Path(args.out) / route
     d.mkdir(exist_ok=True, parents=True)
@@ -197,6 +238,8 @@ def collect_locked(jobs, summary, args, d):
         check(all(((r.get('model') or '').startswith(MODELS[route]) and (not r['meta']['x-experiential-ignored-parameters']) for r in done.values())), 'Prior provider warning. Preserve this version for review.')
         check(len({r.get('model') for r in done.values()}) == 1, 'Model changed. Preserve this version for review.')
         check(len(done) < 12 or sum((v['score'] is None for v in done.values())) <= 0.05 * len(done), 'Prior invalid rate exceeds 5%.')
+    if route == 'luna' and len(done) < len(jobs):
+        check_luna()
     seen = {r.get('model') for r in done.values()}
     for j in jobs:
         if j['key'] in done:
@@ -204,9 +247,9 @@ def collect_locked(jobs, summary, args, d):
         if attempt >= args.limit:
             break
         if route == 'sol':
-            check(sum((budget(r) for r in done.values())) + (2 * (j['nbytes'] + 512) + 10 * CAP) / 1000000.0 <= min(30, args.usd), 'Sol planning cap')
+            check(sum((budget(r) for r in done.values())) + reserve(route, j) <= args.usd, 'Sol planning cap')
         else:
-            check(sum((r['ti'] + r['to'] for r in done.values())) + j['nbytes'] + 512 + CAP <= 30000000, 'lab planning cap')
+            check(sum(r['ti'] + r['to'] for r in done.values() if r['time'] > time.time() - 86400) + reserve(route, j) <= LAB_LIMIT, 'lab planning cap')
         dest = d / (h(j['key']) + '.json')
         pending = dest.with_suffix('.pending')
         write_once(pending, [j['key'], j['hash'], time.time()])

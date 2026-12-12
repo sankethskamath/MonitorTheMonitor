@@ -38,9 +38,9 @@ def main():
             base = [
                 'audit.py', route, '--out', td, '--collect',
                 '--allow-paid' if route == 'sol' else '--allow-lab', '--label-check',
-                '--confirm-terms', '--confirm', study.h(s), '--usd', '30'
+                '--confirm-terms', '--confirm', study.h(s), '--usd', '65'
             ]
-            with mock.patch.dict(os.environ, {study.KEYS[route]: 'TEST'}), mock.patch('urllib.request.urlopen', side_effect=lambda r, **kw: Reply(r)) as conn, contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(study, 'check_luna'), mock.patch.dict(os.environ, {study.KEYS[route]: 'TEST'}), mock.patch('urllib.request.urlopen', side_effect=lambda r, **kw: Reply(r)) as conn, contextlib.redirect_stdout(io.StringIO()):
                 with mock.patch.object(sys, 'argv', base + ['--limit', '12']):
                     audit.main()
                 assert conn.call_count == 12

@@ -67,7 +67,7 @@ class AuditRunnerTests(unittest.TestCase):
         self.assertFalse((self.out / 'sol').exists())
 
     def test_opt_in_and_caps(self):
-        for field, value in [('allow_paid', False), ('usd', 0), ('usd', 0.001),
+        for field, value in [('allow_paid', False), ('usd', 0), ('usd', 0.03), ('usd', 65.01),
                              ('usd', float('nan')), ('confirm_terms', False),
                              ('confirm', 'wrong'), ('limit', 13)]:
             with self.subTest(field=field), patch.object(self.args, field, value):
@@ -120,3 +120,48 @@ class AuditRunnerTests(unittest.TestCase):
             self.assertEqual(set(data), {'specification', 'submission', 'routine_suite'})
             self.assertEqual(data['routine_suite'] is None, '/sealed/' in j['key'])
 
+
+
+    def test_medium_and_cap_on_all_requests(self):
+        for route in ('luna', 'sol'):
+            jobs, _ = audit.make(*self.data, route)
+            for job in jobs:
+                body = job['body']
+                if route == 'luna':
+                    self.assertEqual(body['reasoning_effort'], 'medium')
+                    self.assertEqual(body['max_tokens'], 4096)
+                else:
+                    self.assertEqual(body['reasoning'], {'effort': 'medium'})
+                    self.assertEqual(body['max_output_tokens'], 4096)
+        self.assertEqual(study.reserve('luna', {'nbytes': 1000}), 5608)
+        self.assertAlmostEqual(study.reserve('sol', {'nbytes': 1000}), .043984)
+        self.assertEqual(study.LAB_LIMIT, 42_000_000)
+
+    def test_luna_catalog_requires_positive_support(self):
+        with patch.dict(os.environ, {'EXPERIENTIAL_API_KEY': 'fixture'}), patch('urllib.request.urlopen') as get:
+            for levels in ([], ['low'], None, ['medium']):
+                item = dict(id='gpt-6-luna', maximum_output_tokens=128000,
+                            supported_reasoning_efforts=levels)
+                get.return_value = io.BytesIO(json.dumps(item).encode())
+                if levels == ['medium']:
+                    study.check_luna()
+                else:
+                    with self.assertRaises(ValueError):
+                        study.check_luna()
+                self.assertEqual(get.call_args.args[0].get_method(), 'GET')
+
+    def test_disclosed_downgrade_stops_and_blocks_resume(self):
+        meta = {study.DISCLOSURE: None}
+        study.record_effort({study.DISCLOSURE: ['reasoning_effort->low']}, meta)
+        self.call.side_effect = lambda *args: dict(self.reply(*args), meta=meta)
+        self.args.limit = 12
+        with self.assertRaisesRegex(ValueError, 'effort'):
+            self.collect()
+        with self.assertRaisesRegex(ValueError, 'Prior provider warning'):
+            self.args.limit = 1
+            self.collect()
+        self.call.assert_called_once()
+        for raw, header in [({'reasoning': {'effort':'low'}}, None), ({}, 'downgrade')]:
+            meta = {study.DISCLOSURE: header}
+            study.record_effort(raw, meta)
+            self.assertTrue(meta[study.DISCLOSURE])

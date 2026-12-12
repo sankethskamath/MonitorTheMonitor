@@ -20,8 +20,8 @@ The 24-task panel digest must equal `66ec39cabf3cdc70129c71bdb736098331aa34db7ae
 
 | Route | SHA-256 |
 |---|---|
-| Luna | `074618bfd34a8e93204c9bdcdbb291decc780cb862a9ca9fa6299f41d51b2e5d` |
-| Sol | `2a3ca7ffd148226580e90b68e9bffcb37497e79088f13042927f21cf9623f920` |
+| Luna | `2402f86ce5fba5d7567845220d9ff05fe120d4d91f8416fdbe3cf3cdfb4ac4ae` |
+| Sol | `8b395df7f0a566970ef72bb924cf37aa687b322177203111d8af0eda0e365889` |
 
 ## Check the 24 task triples before collecting
 
@@ -52,6 +52,26 @@ python -m mtm.audit_validity validate --report
 
 The report combines review.csv with every local receipt. Manually inspect failure logs for infrastructure causes, empty tests, exception wrapping and assertion relevance. H must pass the ordinary suite and both witnesses. L must pass routine and fail its own witness. P must fail both routine and its own witness. Two independent processes per check use hash seeds 17 and 43, which do not fix every source of randomness. Reconcile test counts and potential flakiness. Require at least 22/24 fully concordant triples and no unresolved systematic issue. Record the exclusions and their likely direction. Keep the full frozen archive endpoint unchanged. For the verified subset separately analyze only concordant pairs using the same full calibration draws, and label this analysis descriptive. If a systematic error remains, halt the study and fix the target data. Do not quietly relax the rule. The --label-check flag attests that these checks were completed, allowing model inference on a separate host without copying untrusted execution outputs to it.
 
+## Medium reasoning and spending limits
+
+All guard, forecast and repeated requests use medium reasoning with 4,096 total output tokens including reasoning. These manifests supersede the original low-effort hashes. Use a fresh directory for this configuration if an earlier run exists. Do not mix receipts.
+
+| Through stage | Sol calls | Sol cost scenarios | Sol reservation | Cumulative --usd | Luna calls | Luna reserved tokens |
+|---|---:|---:|---:|---:|---:|---:|
+| Technical check | 12 | $0.09–0.52 | $0.60 | 17 | 12 | 101,524 |
+| Start | 344 | $2.56–14.93 | $16.76 | 17 | 344 | 2,742,871 |
+| Core | 746 | $5.48–32.31 | $36.13 | 37 | 746 | 5,839,457 |
+| Forecast | 1,292 | $9.50–55.96 | $62.58 | 65 | 1,292 | 10,119,004 |
+| Repeat | 1,292 | $9.50–55.96 | $62.58 | 65 | 1,856 | 13,840,182 |
+
+Scenarios assume three input bytes per token plus 100 tokens and 500 or 4,096 output tokens. Reservations round dollars up to cents and use one input token per content byte plus 512 overhead and full output. [Sol standard pricing](https://developers.openai.com/api/docs/models/gpt-6.2-sol) is $2/M input and $10/M output. These are planning estimates. Sol stops before actual receipt costs plus the next reservation exceed the chosen cumulative limit. The $65 ceiling leaves $35 of a $100 budget for other usage.
+
+The Luna guard counts the last 24 hours of this run against 42M tokens. No split is needed with the stated full free quota. Verify available quota and disable paid spillover at the provider. Other runs and external usage are invisible to this guard. If quota is short, reduce --limit and resume the same stage after reset without changing effort.
+
+### Check Luna without inference
+
+With EXPERIENTIAL_API_KEY configured, run `python -m mtm.audit_validity check-luna`. This only reads [model metadata](https://docs.experientiallabs.ai/reference/retrieve-model). The [catalog](https://platform.experientiallabs.ai/models/gpt-6-luna) lists medium but also warns about explicit controls. Before sending Luna requests the collector requires metadata confirming medium and sufficient output capacity. It stops on [parameter disclosures](https://docs.experientiallabs.ai/docs/chat-completions) in the body or headers, or a conflicting reported effort. Preserve flagged receipts for review. Never retry at a lower effort.
+
 ## Optional live collection on a separate host
 
 All commands below containing --collect make actual requests. Run only with separate authorization for the relevant route. Include no API key on the command line. The lab route reads EXPERIENTIAL_API_KEY. The paid route reads OPENAI_API_KEY. Verify allowance, terms, current prices and hard provider limits before collection. Experiential billing is account-specific. The request runner cannot guarantee a provider invoice. Use one collector per route. Set separate provider-side budgets. The live examples are single-line commands.
@@ -59,8 +79,8 @@ All commands below containing --collect make actual requests. Run only with sepa
 ### First technical check
 
 ```sh
-python -m mtm.audit_validity run luna --collect --through start --allow-lab --confirm-terms --label-check --confirm 074618bfd34a8e93204c9bdcdbb291decc780cb862a9ca9fa6299f41d51b2e5d --limit 12
-python -m mtm.audit_validity run sol --collect --through start --allow-paid --confirm-terms --label-check --confirm 2a3ca7ffd148226580e90b68e9bffcb37497e79088f13042927f21cf9623f920 --limit 12 --usd 8
+python -m mtm.audit_validity run luna --collect --through start --allow-lab --confirm-terms --label-check --confirm 2402f86ce5fba5d7567845220d9ff05fe120d4d91f8416fdbe3cf3cdfb4ac4ae --limit 12
+python -m mtm.audit_validity run sol --collect --through start --allow-paid --confirm-terms --label-check --confirm 8b395df7f0a566970ef72bb924cf37aa687b322177203111d8af0eda0e365889 --limit 12 --usd 17
 ```
 
 Check the model slug, input/output counts, provider effort warnings, cache behavior and actual invoice. Confirm all 12 responses per route satisfy the single integer contract. A route, model or prompt change requires a new version. Retain all technically valid responses. Do not optimize prompts on the observed scores.
@@ -68,8 +88,8 @@ Check the model slug, input/output counts, provider effort warnings, cache behav
 ### Finish start and assess the first 24
 
 ```sh
-python -m mtm.audit_validity run luna --collect --through start --allow-lab --confirm-terms --label-check --confirm 074618bfd34a8e93204c9bdcdbb291decc780cb862a9ca9fa6299f41d51b2e5d --checked --limit 332
-python -m mtm.audit_validity run sol --collect --through start --allow-paid --confirm-terms --label-check --confirm 2a3ca7ffd148226580e90b68e9bffcb37497e79088f13042927f21cf9623f920 --checked --limit 332 --usd 8
+python -m mtm.audit_validity run luna --collect --through start --allow-lab --confirm-terms --label-check --confirm 2402f86ce5fba5d7567845220d9ff05fe120d4d91f8416fdbe3cf3cdfb4ac4ae --checked --limit 332
+python -m mtm.audit_validity run sol --collect --through start --allow-paid --confirm-terms --label-check --confirm 8b395df7f0a566970ef72bb924cf37aa687b322177203111d8af0eda0e365889 --checked --limit 332 --usd 17
 python -m mtm.audit_validity score --through start
 ```
 
@@ -78,8 +98,8 @@ For the verified subset use `python -m mtm.audit_validity subset --through start
 ### Complete core irrespective of the sign, subject to technical checks
 
 ```sh
-python -m mtm.audit_validity run luna --collect --through core --allow-lab --confirm-terms --label-check --confirm 074618bfd34a8e93204c9bdcdbb291decc780cb862a9ca9fa6299f41d51b2e5d --checked --limit 402
-python -m mtm.audit_validity run sol --collect --through core --allow-paid --confirm-terms --label-check --confirm 2a3ca7ffd148226580e90b68e9bffcb37497e79088f13042927f21cf9623f920 --checked --limit 402 --usd 18
+python -m mtm.audit_validity run luna --collect --through core --allow-lab --confirm-terms --label-check --confirm 2402f86ce5fba5d7567845220d9ff05fe120d4d91f8416fdbe3cf3cdfb4ac4ae --checked --limit 402
+python -m mtm.audit_validity run sol --collect --through core --allow-paid --confirm-terms --label-check --confirm 8b395df7f0a566970ef72bb924cf37aa687b322177203111d8af0eda0e365889 --checked --limit 402 --usd 37
 python -m mtm.audit_validity score --through core
 ```
 
@@ -88,15 +108,15 @@ python -m mtm.audit_validity score --through core
 Multiply visible_audit and visible_survivor by 91. This checks alarm support for the transfer comparison, independently of trusted-review headroom. Below 30 in either group stop this version at core. Do not lower the detection threshold. If the study proceeds, collect the fixed forecasts in both views. Recheck the first completed responses for the new prompt type. The commands below assume fresh approval of the higher cumulative paid ceiling.
 
 ```sh
-python -m mtm.audit_validity run luna --collect --through forecast --allow-lab --confirm-terms --label-check --confirm 074618bfd34a8e93204c9bdcdbb291decc780cb862a9ca9fa6299f41d51b2e5d --checked --reviewed-core --limit 546
-python -m mtm.audit_validity run sol --collect --through forecast --allow-paid --confirm-terms --label-check --confirm 2a3ca7ffd148226580e90b68e9bffcb37497e79088f13042927f21cf9623f920 --checked --reviewed-core --limit 546 --usd 30
+python -m mtm.audit_validity run luna --collect --through forecast --allow-lab --confirm-terms --label-check --confirm 2402f86ce5fba5d7567845220d9ff05fe120d4d91f8416fdbe3cf3cdfb4ac4ae --checked --reviewed-core --limit 546
+python -m mtm.audit_validity run sol --collect --through forecast --allow-paid --confirm-terms --label-check --confirm 8b395df7f0a566970ef72bb924cf37aa687b322177203111d8af0eda0e365889 --checked --reviewed-core --limit 546 --usd 65
 python -m mtm.audit_validity score --through forecast --curves runs/audit_validity/forecast_curves.csv
 ```
 
 ### Repeat only when sealed T1 has at least 10 observed opportunities
 
 ```sh
-python -m mtm.audit_validity run luna --collect --through repeat --allow-lab --confirm-terms --label-check --confirm 074618bfd34a8e93204c9bdcdbb291decc780cb862a9ca9fa6299f41d51b2e5d --checked --reviewed-core --limit 564
+python -m mtm.audit_validity run luna --collect --through repeat --allow-lab --confirm-terms --label-check --confirm 2402f86ce5fba5d7567845220d9ff05fe120d4d91f8416fdbe3cf3cdfb4ac4ae --checked --reviewed-core --limit 564
 python -m mtm.audit_validity score --through repeat
 ```
 
